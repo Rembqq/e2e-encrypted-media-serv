@@ -10,14 +10,14 @@ export interface BlobDownloadResult {
   data: ArrayBuffer
   nonce: Uint8Array<ArrayBuffer>
   filename: string
-  serverHash: string
+  serverCipherHash: string
 }
 
 export async function uploadBlob(
   encryptedData: ArrayBuffer,
   nonce: Uint8Array<ArrayBuffer>,
   originalName: string,
-  cipherHash: string,
+  ciphertextHash: string,
   modifiedAt: string
 ): Promise<BlobResponse> {
   const formData = new FormData()
@@ -29,7 +29,7 @@ export async function uploadBlob(
     originalFilename: originalName,
     size: encryptedBlob.size,
     modifiedAt,
-    cipherHash,
+    cipherHash: ciphertextHash,
     nonce: btoa(String.fromCharCode(...nonce)),
   }
 
@@ -53,12 +53,12 @@ export async function downloadBlob(blobId: string): Promise<BlobDownloadResult> 
   ) as Uint8Array<ArrayBuffer>
 
   const filename = response.headers['x-filename'] ?? 'file'
-  const serverHash = response.headers['x-hash'] ?? ''
+  const serverCipherHash = response.headers['x-hash'] ?? ''
 
   return {
     data: response.data as ArrayBuffer,
     nonce,
     filename,
-    serverHash,
+    serverCipherHash,
   }
 }

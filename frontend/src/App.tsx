@@ -26,7 +26,7 @@ function App() {
         <Route
           path="/dashboard"
           element={
-            <PrivateRoute requireKey>
+            <PrivateRoute>
               <DashboardPage />
             </PrivateRoute>
           }

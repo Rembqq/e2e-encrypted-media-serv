@@ -38,7 +38,7 @@ public class FilesystemBlobStorage implements BlobStorage {
         try {
             return Files.newInputStream(root.resolve(storageKey));
         } catch (IOException e) {
-            throw new RuntimeException("MinioBlobStorage put method failed");
+            throw new RuntimeException("S3MinioBlobStorage put method failed");
         }
     }
 
@@ -47,7 +47,7 @@ public class FilesystemBlobStorage implements BlobStorage {
         try {
             Files.deleteIfExists(root.resolve(storageKey));;
         } catch (IOException e) {
-            throw new RuntimeException("MinioBlobStorage put method failed");
+            throw new RuntimeException("S3MinioBlobStorage put method failed");
         }
     }
 }

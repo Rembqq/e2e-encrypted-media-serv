@@ -13,6 +13,8 @@ import org.example.e2eencryptedmediaserv.server.repository.BackupFileRepository;
 import org.example.e2eencryptedmediaserv.server.repository.BlobMetadataRepository;
 import org.example.e2eencryptedmediaserv.server.repository.SnapshotRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Scheduled;
 
 import java.io.InputStream;
 import java.time.Instant;
@@ -25,27 +27,26 @@ public class BlobService {
     private final BlobStorage storage;
     private final SnapshotRepository snapshotRepository;
     private final BackupFileRepository backupFileRepository;
+    private final int maxSnapshotFiles;
+    private final long maxSnapshotSizeBytes;
+    private final int orphanRetentionHours;
 
-    public BlobService(BlobMetadataRepository blobRepository, BlobStorage storage, SnapshotRepository snapshotRepository, BackupFileRepository backupFileRepository) {
+    public BlobService(BlobMetadataRepository blobRepository, BlobStorage storage, SnapshotRepository snapshotRepository,
+                       BackupFileRepository backupFileRepository,
+                       @Value("${app.storage.max-snapshot-files}") int maxSnapshotFiles,
+                       @Value("${app.storage.max-snapshot-size-bytes}") long maxSnapshotSizeBytes,
+                       @Value("${app.storage.orphan-retention-hours}") int orphanRetentionHours) {
         this.blobRepository = blobRepository;
         this.storage = storage;
         this.snapshotRepository = snapshotRepository;
         this.backupFileRepository = backupFileRepository;
-    }
-
-    public void incrementRefCount(BlobMetadata meta) {
-        meta.setRefcount(meta.getRefcount() + 1);
+        this.maxSnapshotFiles = maxSnapshotFiles;
+        this.maxSnapshotSizeBytes = maxSnapshotSizeBytes;
+        this.orphanRetentionHours = orphanRetentionHours;
     }
 
     @Transactional
     public BlobMetadata handleUpload(InputStream stream, BlobUploadMetadata meta, Long userId) {
-        Optional<BlobMetadata> existing = blobRepository.findByUserIdAndHash(userId, meta.cipherHash());
-
-        if(existing.isPresent()) {
-            BlobMetadata blob = existing.get();
-            incrementRefCount(blob);
-            return blobRepository.save(blob);
-        }
 
         UUID id = UUID.randomUUID();
 
@@ -56,7 +57,6 @@ public class BlobService {
         blob.setHash(meta.cipherHash());
         blob.setStorageKey(storageKey);
         blob.setSize(meta.size());
-        blob.setRefcount(1);
         blob.setCreatedAt(Instant.now());
         blob.setMetadata(meta);
         blob.setUserId(userId);
@@ -68,6 +68,22 @@ public class BlobService {
     public Snapshot createSnapshot(SnapshotCreateRequest request, Long userId) {
         if (request.files() == null || request.files().isEmpty()) {
             throw new IllegalArgumentException("Snapshot must contain at least one file");
+        }
+        if (request.files().size() > maxSnapshotFiles) {
+            throw new IllegalArgumentException("Snapshot contains too many files");
+        }
+
+        long requestedTotalSize;
+        try {
+            requestedTotalSize = request.files().stream()
+                    .map(SnapshotFileRequest::size)
+                    .filter(Objects::nonNull)
+                    .reduce(0L, Math::addExact);
+        } catch (ArithmeticException ex) {
+            throw new IllegalArgumentException("Snapshot size is invalid");
+        }
+        if (requestedTotalSize > maxSnapshotSizeBytes) {
+            throw new IllegalArgumentException("Snapshot is larger than the configured limit");
         }
 
         // unique blobId
@@ -86,6 +102,7 @@ public class BlobService {
         Map<UUID, BlobMetadata> blobMap = foundBlobs.stream()
                 .collect(Collectors.toMap(BlobMetadata::getId, b -> b));
 
+        Set<String> snapshotPaths = new HashSet<>();
         for (SnapshotFileRequest fileReq : request.files()) {
             UUID blobUuid = UUID.fromString(fileReq.blobId());
             BlobMetadata realBlob = blobMap.get(blobUuid);
@@ -101,19 +118,9 @@ public class BlobService {
                 );
             }
 
-            String path = fileReq.path();
-            if (path == null || path.trim().isEmpty()) {
-                throw new IllegalArgumentException("Path cannot be empty");
-            }
-
-            // traversal defense
-            path = path.replaceAll("^/+", "");           // remove front slashes
-            path = path.replaceAll("\\.+", ".");         // remove multiple dots
-            if (path.contains("..") || path.startsWith("/") || path.startsWith("\\")) {
-                throw new IllegalArgumentException("Invalid path: traversal detected - " + path);
-            }
-            if (path.length() > 512) {
-                throw new IllegalArgumentException("Path too long");
+            String path = normalizeRelativePath(fileReq.path());
+            if (!snapshotPaths.add(path)) {
+                throw new IllegalArgumentException("Snapshot contains duplicate paths");
             }
         }
 
@@ -132,12 +139,9 @@ public class BlobService {
 
         snapshot = snapshotRepository.save(snapshot);
 
-        // refcount update + snapshot
-        Map<UUID, Long> blobUsageCount = new HashMap<>();
-
         for (SnapshotFileRequest fileReq : request.files()) {
             UUID blobUuid = UUID.fromString(fileReq.blobId());
-            String path = fileReq.path().replaceAll("^/+", "");
+            String path = normalizeRelativePath(fileReq.path());
 
             BackupFile file = new BackupFile();
             file.setSnapshot(snapshot);
@@ -148,15 +152,7 @@ public class BlobService {
             file.setUserId(userId);
 
             backupFileRepository.save(file);
-
-            blobUsageCount.merge(blobUuid, 1L, Long::sum);
         }
-
-        blobUsageCount.forEach((blobId, count) -> {
-            BlobMetadata meta = blobMap.get(blobId);
-            meta.setRefcount(meta.getRefcount() + count.intValue());
-            blobRepository.save(meta);
-        });
 
         return snapshot;
     }
@@ -169,22 +165,28 @@ public class BlobService {
 
         List<BackupFile> files = backupFileRepository.findBySnapshotId(snapshotId);
 
-        for (BackupFile file : files) {
-            BlobMetadata blob = blobRepository.findById(file.getBlobId())
-                    .orElse(null);
+        // Collect blob IDs before deleting file references
+        Set<UUID> blobIds = files.stream()
+                .map(BackupFile::getBlobId)
+                .collect(Collectors.toSet());
 
-            if (blob != null) {
-                blob.setRefcount(blob.getRefcount() - 1);
-                if (blob.getRefcount() <= 0) {
+        // Delete references first
+        backupFileRepository.deleteAll(files);
+        backupFileRepository.flush();
+
+        // Delete blobs that are no longer referenced
+        for (UUID blobId : blobIds) {
+            if (!backupFileRepository.existsByBlobId(blobId)) {
+                BlobMetadata blob = blobRepository.findById(blobId)
+                        .orElse(null);
+
+                if (blob != null) {
                     storage.delete(blob.getStorageKey());
                     blobRepository.delete(blob);
-                } else {
-                    blobRepository.save(blob);
                 }
             }
         }
 
-        backupFileRepository.deleteAll(files);
         snapshotRepository.delete(snapshot);
     }
 
@@ -197,9 +199,9 @@ public class BlobService {
         }
 
         try {
-            byte[] data = storage.get(blob.getStorageKey()).readAllBytes();
-            return new BlobWithData(blob, data);
+            return new BlobWithData(blob, storage.get(blob.getStorageKey()));
         } catch (Exception e) {
+            e.printStackTrace();
             throw new RuntimeException("Failed to read blob data: " + id, e);
         }
     }
@@ -220,7 +222,7 @@ public class BlobService {
 
     public List<BackupFile> getSnapshotFiles(Long snapshotId, Long userId) {
         getSnapshot(snapshotId, userId);
-        return backupFileRepository.findBySnapshotId(snapshotId);
+        return backupFileRepository.findBySnapshotIdAndUserId(snapshotId, userId);
     }
 
     public List<Snapshot> listSnapshots(Long userId) {
@@ -233,11 +235,40 @@ public class BlobService {
                 blob.getMetadata().originalFilename(),
                 blob.getSize(),
                 blob.getCreatedAt(),
-                blob.getStorageKey(),
-                blob.getRefcount() > 1
+                blob.getStorageKey()
         );
     }
 
-    public record BlobWithData(BlobMetadata metadata, byte[] data) {}
+    @Scheduled(fixedDelayString = "${app.storage.orphan-cleanup-interval-ms}")
+    @Transactional
+    public void deleteExpiredOrphans() {
+        Instant cutoff = Instant.now().minus(java.time.Duration.ofHours(orphanRetentionHours));
+        for (BlobMetadata blob : blobRepository.findOrphanBlobs(cutoff)) {
+            try {
+                storage.delete(blob.getStorageKey());
+                blobRepository.delete(blob);
+            } catch (RuntimeException ignored) {
+                // A later scheduled run retries a transient object-storage failure.
+            }
+        }
+    }
+
+    private String normalizeRelativePath(String path) {
+        if (path == null || path.isBlank() || path.length() > 512) {
+            throw new IllegalArgumentException("Path is empty or too long");
+        }
+        String normalized = path.replace('\\', '/');
+        if (normalized.startsWith("/") || normalized.matches("^[A-Za-z]:/.*")) {
+            throw new IllegalArgumentException("Path must be relative");
+        }
+        for (String segment : normalized.split("/", -1)) {
+            if (segment.isBlank() || ".".equals(segment) || "..".equals(segment)) {
+                throw new IllegalArgumentException("Path contains an invalid segment");
+            }
+        }
+        return normalized;
+    }
+
+    public record BlobWithData(BlobMetadata metadata, InputStream data) {}
 }
 

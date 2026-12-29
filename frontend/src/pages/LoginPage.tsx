@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { login } from '@/api/auth'
+import { setAuthToken } from '@/api/authToken'
 import { handleApiError } from '@/utils/errorHandler'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -21,8 +22,8 @@ export default function LoginPage() {
     setLoading(true)
     try {
       const { token } = await login({ username, password })
-      localStorage.setItem('token', token)
-      navigate('/master-key')
+      setAuthToken(token)
+      navigate('/dashboard', { replace: true })
     } catch (error) {
       handleApiError(error, 'Invalid username or password')
     } finally {

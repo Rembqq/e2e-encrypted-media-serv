@@ -1,11 +1,11 @@
 blob-storage/
 dev-commands.md
+*.prod
 *.jpg
 *.txt
 *.bin
 .idea
 .env
-application-dev.properties
 .mvn
 HELP.md
 target/

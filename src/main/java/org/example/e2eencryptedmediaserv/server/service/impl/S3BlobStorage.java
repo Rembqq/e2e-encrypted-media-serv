@@ -12,17 +12,19 @@ import java.util.UUID;
 
 @Primary
 @Service
-public class MinioBlobStorage implements BlobStorage {
+public class S3BlobStorage implements BlobStorage {
 
-    private final MinioClient minioClient;
+    private final MinioClient s3Client;
     private final String bucketName;
+    private final boolean createBucket;
 
-    public MinioBlobStorage(
-            @Value("${minio.url}")         String url,
-            @Value("${minio.access-key}")  String accessKey,
-            @Value("${minio.secret-key}")  String secretKey,
-            @Value("${minio.bucket}")      String bucketName,
-            @Value("${minio.region:}")     String region
+    public S3BlobStorage(
+            @Value("${storage.s3.endpoint}")   String url,
+            @Value("${storage.s3.access-key}") String accessKey,
+            @Value("${storage.s3.secret-key}") String secretKey,
+            @Value("${storage.s3.bucket}")     String bucketName,
+            @Value("${storage.s3.region:}")    String region,
+            @Value("${app.storage.create-bucket:false}") boolean createBucket
     ) {
         this.bucketName = bucketName;
 
@@ -34,21 +36,23 @@ public class MinioBlobStorage implements BlobStorage {
             builder.region(region);
         }
 
-        this.minioClient = builder.build();
+        this.s3Client = builder.build();
+        this.createBucket = createBucket;
     }
 
     @PostConstruct
     public void init() throws Exception {
         try {
-            boolean exists = minioClient.bucketExists(
+            boolean exists = s3Client.bucketExists(
                     BucketExistsArgs.builder().bucket(bucketName).build()
             );
-            if (!exists) {
-                minioClient.makeBucket(MakeBucketArgs.builder().bucket(bucketName).build());
+            if (!exists && createBucket) {
+                s3Client.makeBucket(MakeBucketArgs.builder().bucket(bucketName).build());
+            } else if (!exists) {
+                throw new IllegalStateException("Configured storage bucket does not exist: " + bucketName);
             }
         } catch (Exception e) {
-            throw new RuntimeException("MinIO init failed. URL=" + minioClient +
-                    ", bucket=" + bucketName +
+            throw new RuntimeException("Object storage initialization failed for bucket=" + bucketName +
                     ", cause=" + e.getClass().getName() +
                     ": " + e.getMessage(), e);
         }
@@ -58,7 +62,7 @@ public class MinioBlobStorage implements BlobStorage {
     public String put(UUID blobId, InputStream stream, Long userId) {
         String key = "user-" + userId + "/blobs/" + blobId.toString();
         try {
-            minioClient.putObject(
+            s3Client.putObject(
                     PutObjectArgs.builder()
                             .bucket(bucketName)
                             .object(key)
@@ -75,21 +79,23 @@ public class MinioBlobStorage implements BlobStorage {
     @Override
     public InputStream get(String storageKey) {
         try {
-            return minioClient.getObject(
+            return s3Client.getObject(
                     GetObjectArgs.builder()
                             .bucket(bucketName)
                             .object(storageKey)
                             .build()
             );
         } catch (Exception e) {
-            throw new RuntimeException("Failed to get the blob");
+            throw new RuntimeException(
+                    "Failed to get blob from storage. Key: " + storageKey, e
+            );
         }
     }
 
     @Override
     public void delete(String storageKey) {
         try {
-            minioClient.removeObject(
+            s3Client.removeObject(
                     RemoveObjectArgs.builder()
                             .bucket(bucketName)
                             .object(storageKey)

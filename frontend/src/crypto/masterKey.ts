@@ -1,4 +1,4 @@
-export async function deriveMasterKey(password: string, username: string): Promise<CryptoKey> {
+export async function deriveMasterKey(password: string, salt: string): Promise<CryptoKey> {
     const enc = new TextEncoder()
   
     const keyMaterial = await crypto.subtle.importKey(
@@ -12,7 +12,7 @@ export async function deriveMasterKey(password: string, username: string): Promi
     return crypto.subtle.deriveKey(
       {
         name: 'PBKDF2',
-        salt: enc.encode(username),
+        salt: enc.encode(salt),
         iterations: 250000,
         hash: 'SHA-256',
       },

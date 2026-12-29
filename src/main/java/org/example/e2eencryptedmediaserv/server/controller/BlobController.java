@@ -10,6 +10,7 @@ import org.example.e2eencryptedmediaserv.server.service.BlobService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.bind.annotation.*;
@@ -49,7 +50,7 @@ public class BlobController {
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<byte[]> download(
+    public ResponseEntity<StreamingResponseBody> download(
             @PathVariable UUID id,
             @AuthenticationPrincipal CustomUserDetails currentUser) {
 
@@ -63,10 +64,15 @@ public class BlobController {
 
         return ResponseEntity.ok()
                 .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                .contentLength(result.metadata().getSize())
                 .header("X-Nonce", meta.nonce())
                 .header("X-Filename", meta.originalFilename())
                 .header("X-Hash", result.metadata().getHash())
-                .body(result.data());
+                .body(outputStream -> {
+                    try (InputStream inputStream = result.data()) {
+                        inputStream.transferTo(outputStream);
+                    }
+                });
     }
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -133,13 +139,15 @@ public class BlobController {
             ));
         }
 
-        BlobMetadata saved =
-                service.handleUpload(file.getInputStream(), metadata, currentUserId);
+        BlobMetadata saved;
+
+        try (InputStream inputStream = file.getInputStream()) {
+            saved = service.handleUpload(inputStream, metadata, currentUserId);
+        }
 
         Map<String, Object> response = Map.of(
                 "blobId", saved.getId(),
-                "storageKey", saved.getStorageKey(),
-                "deduped", saved.getRefcount() > 1
+                "storageKey", saved.getStorageKey()
         );
 
         return ResponseEntity.status(HttpStatus.CREATED)

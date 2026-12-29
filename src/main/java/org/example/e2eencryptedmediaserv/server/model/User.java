@@ -30,5 +30,11 @@ public class User {
     @Column(nullable = false)
     private String password;  // BCrypt
 
+    @Column(name = "encryption_salt")
+    private String encryptionSalt;
+
+    @Column(name = "encryption_verifier", columnDefinition = "TEXT")
+    private String encryptionVerifier;
+
     private Instant createdAt = Instant.now();
 }

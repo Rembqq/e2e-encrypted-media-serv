@@ -18,8 +18,8 @@ export default function RegisterPage() {
       toast.error('Please fill in all fields')
       return
     }
-    if (password.length < 6) {
-      toast.error('Password must be at least 6 characters')
+    if (password.length < 12) {
+      toast.error('Password must be at least 12 characters')
       return
     }
     setLoading(true)

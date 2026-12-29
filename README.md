@@ -38,8 +38,8 @@ The server never sees the decryption key or plaintext.
 docker-compose up
 
 # Start frontend
-cd frontend
-npm install
+cd frontend<br>
+npm install<br>
 npm run dev
 
 Open http://localhost:5173
@@ -70,4 +70,7 @@ POSTGRES_USER=postgres
 POSTGRES_PASSWORD=postgres
 MINIO_ROOT_USER=minioadmin
 MINIO_ROOT_PASSWORD=minioadmin
-JWT_SECRET=your-secret-key
+STORAGE_S3_BUCKET=blobs
+STORAGE_S3_ACCESS_KEY=minioadmin
+STORAGE_S3_SECRET_KEY=minioadmin
+JWT_SECRET=replace-with-a-random-local-development-secret-at-least-32-chars

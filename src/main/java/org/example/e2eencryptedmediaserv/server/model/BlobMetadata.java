@@ -34,9 +34,6 @@
         private Long size;
 
         @Column(nullable = false)
-        private Integer refcount = 0;
-
-        @Column(nullable = false)
         private Instant createdAt;
 
         @JdbcTypeCode(SqlTypes.JSON)

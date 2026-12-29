@@ -25,6 +25,7 @@ public class CustomUserDetails implements UserDetails {
         return List.of(new SimpleGrantedAuthority("ROLE_USER"));
     }
 
+    // for future extension
     @Override
     public String getPassword() {
         return user.getPassword();

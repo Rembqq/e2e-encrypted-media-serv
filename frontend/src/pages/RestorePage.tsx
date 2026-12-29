@@ -11,6 +11,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { handleApiError } from '@/utils/errorHandler'
 import toast from 'react-hot-toast'
 
+const MAX_RESTORE_BYTES = 200 * 1024 * 1024
+
 interface FileStatus {
   path: string
   status: 'pending' | 'verified' | 'failed' | 'decrypting'
@@ -69,6 +71,13 @@ export default function RestorePage() {
       toast.error('Please select at least one file')
       return
     }
+    const selectedSize = snapshot.files
+      .filter(file => selected.has(file.blobId))
+      .reduce((total, file) => total + file.size, 0)
+    if (selectedSize > MAX_RESTORE_BYTES) {
+      toast.error('Selected files exceed the 200 MB restore limit')
+      return
+    }
 
     setRestoring(true)
     setProgress(0)
@@ -84,18 +93,18 @@ export default function RestorePage() {
         const file: SnapshotFile = filesToRestore[i]
         updateStatus(file.path, 'decrypting')
 
-        const { data, nonce, serverHash } = await downloadBlob(file.blobId)
+        const { data, nonce, serverCipherHash } = await downloadBlob(file.blobId)
 
-        const decrypted = await decryptFile(data, key, nonce)
-
-        const localHash = await hashBuffer(decrypted)
-        if (serverHash && localHash !== serverHash) {
-          updateStatus(file.path, 'failed', localHash)
+        const localCipherHash = await hashBuffer(data)
+        if (serverCipherHash && localCipherHash !== serverCipherHash) {
+          updateStatus(file.path, 'failed', localCipherHash)
           toast.error(`Integrity check failed for ${file.path}`)
           continue
         }
 
-        updateStatus(file.path, 'verified', localHash)
+        const decrypted = await decryptFile(data, key, nonce)
+
+        updateStatus(file.path, 'verified', localCipherHash)
 
         zip.file(file.path, decrypted)
         setProgress(i + 1)
@@ -199,7 +208,7 @@ export default function RestorePage() {
                     </div>
                     {status?.hash && status.status === 'verified' && (
                       <div className="pl-6 text-xs text-gray-400 font-mono truncate">
-                        SHA-256: {status.hash}
+                        Ciphertext SHA-256: {status.hash}
                       </div>
                     )}
                     {status?.status === 'failed' && (

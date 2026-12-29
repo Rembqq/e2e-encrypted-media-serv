@@ -12,6 +12,9 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { handleApiError } from '@/utils/errorHandler'
 import toast from 'react-hot-toast'
 
+const MAX_FILE_BYTES = 50 * 1024 * 1024
+const MAX_TOTAL_BYTES = 200 * 1024 * 1024
+
 export default function BackupPage() {
   const [files, setFiles] = useState<File[]>([])
   const [loading, setLoading] = useState(false)
@@ -21,6 +24,11 @@ export default function BackupPage() {
   const navigate = useNavigate()
 
   const onDrop = useCallback((accepted: File[]) => {
+    const totalSize = accepted.reduce((total, file) => total + file.size, 0)
+    if (totalSize > MAX_TOTAL_BYTES) {
+      toast.error('Selected files exceed the 200 MB backup limit')
+      return
+    }
     setFiles(accepted)
     setProgress(0)
   }, [])
@@ -28,6 +36,8 @@ export default function BackupPage() {
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
     multiple: true,
+    maxSize: MAX_FILE_BYTES,
+    onDropRejected: () => toast.error('Each file must be 50 MB or smaller'),
   })
 
   const handleBackup = async () => {
@@ -55,8 +65,8 @@ export default function BackupPage() {
         const file = files[i]
 
         const { ciphertext, nonce } = await encryptFile(file, key)
-        const originalBuffer = await file.arrayBuffer()
-        const hash = await hashBuffer(originalBuffer)
+        // Hash ciphertext. Hashing plaintext would reveal equal files to storage.
+        const hash = await hashBuffer(ciphertext)
 
         const result = await uploadBlob(
           ciphertext,

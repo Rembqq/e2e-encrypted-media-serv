@@ -1,7 +1,8 @@
 import { clearMasterKey } from '@/crypto/keyStore'
+import { clearAuthToken, getAuthToken } from '@/api/authToken'
 
 export function useAuth() {
-  const token = localStorage.getItem('token')
+  const token = getAuthToken()
 
   const isAuthenticated = !!token
 
@@ -16,7 +17,7 @@ export function useAuth() {
   }
 
   const logout = () => {
-    localStorage.removeItem('token')
+    clearAuthToken()
     clearMasterKey()
     window.location.href = '/login'
   }

@@ -8,6 +8,5 @@ public record BlobResponse(
         String originalFilename,
         Long size,
         Instant createdAt,
-        String storageKey,
-        Boolean deduped
+        String storageKey
 ) {}
