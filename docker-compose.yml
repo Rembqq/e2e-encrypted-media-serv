@@ -27,10 +27,15 @@ services:
       - minio_data:/data
 
   app:
+    profiles:
+      - docker-app
     build:
       context: .
       dockerfile: Dockerfile
     container_name: media-backup-app
+    depends_on:
+      - postgres
+      - minio
     restart: unless-stopped
     environment:
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE}
